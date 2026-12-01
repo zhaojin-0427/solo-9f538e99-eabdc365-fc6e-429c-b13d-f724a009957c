@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>换色交接入口 · 展馆配色试配台</title>
+  <link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
+  <link rel="stylesheet" href="/static/styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <img src="/static/favicon.svg" alt="" class="brand-mark" width="44" height="44">
+      <div class="brand-text">
+        <h1>换色交接入口</h1>
+        <p>粘贴站点 :root 配色表 · 与已采用共享色号配对 · 生成可贴回的 CSS</p>
+      </div>
+    </div>
+    <div class="top-actions">
+      <span id="handoff-adopted-badge" class="adopted-badge hidden"></span>
+      <a href="/" class="btn btn-ghost">← 返回试配台</a>
+    </div>
+  </header>
+
+  <main class="container">
+    <details class="rule-card" open>
+      <summary>交接规则</summary>
+      <div class="rule-body">
+        <ol>
+          <li>粘贴站点的一段 <code>:root { … }</code> 配色表；颜色声明值只接受 <code>#RGB</code>、<code>#RRGGBB</code> 或 <code>var(--名称)</code>，其余声明（圆角、阴影、字体等）原样保留。</li>
+          <li>把要改的 CSS 变量与<strong>服务端最近一次采用</strong>的共享色号配对。尚未采用配色时，请先回试配台完成一次「确认采用」。</li>
+          <li>生成的 CSS 把配对变量固定为对应采用色；未配对变量仍解析为原色。原来跟随另一个未配对变量变色的，换色后继续跟随，<strong>即使原引用链经过已配对变量</strong>。</li>
+          <li>变量重名、<code>var()</code> 引用缺失或引用成环时，只列出涉及的变量，暂不给替换稿。</li>
+        </ol>
+      </div>
+    </details>
+
+    <section class="panel">
+      <div class="panel-head">
+        <h2><span class="step-no">1</span>粘贴配色表</h2>
+        <button id="load-example-btn" type="button" class="btn btn-outline">填入示例片段</button>
+      </div>
+      <p class="panel-hint">只需包含 <code>:root</code> 规则；同名的多个 <code>:root</code> 块会按顺序合并，重复变量会单独报出。</p>
+      <textarea id="palette-input" class="css-input" spellcheck="false" rows="14"
+                aria-label="粘贴站点 :root 配色表"
+                placeholder=":root {&#10;  --ink: #20304f;&#10;  --muted: var(--ink-soft);&#10;  --radius: 14px;&#10;}"></textarea>
+      <div class="run-row handoff-actions">
+        <button id="parse-btn" type="button" class="btn btn-outline">解析配色表</button>
+        <button id="build-btn" type="button" class="btn btn-primary" disabled
+                title="正在读取服务端采用状态">生成替换稿</button>
+        <span id="handoff-status" class="trial-status" role="status" aria-live="polite"></span>
+      </div>
+      <div id="handoff-error" class="form-error hidden" role="alert"></div>
+    </section>
+
+    <section id="adopted-panel" class="panel hidden" aria-labelledby="adopted-title">
+      <div class="panel-head">
+        <h2 id="adopted-title"><span class="step-no">2</span>已采用的共享色号</h2>
+        <span id="adopted-when" class="count"></span>
+      </div>
+      <p class="panel-hint">以下色值为服务端最近一次采用的当前色；配对变量的新值一律取自这里。</p>
+      <div id="adopted-list" class="adopted-list"></div>
+    </section>
+
+    <section id="palette-panel" class="panel hidden" aria-labelledby="palette-title">
+      <div class="panel-head">
+        <h2 id="palette-title"><span class="step-no">3</span>变量与配对</h2>
+        <span id="palette-count" class="count"></span>
+      </div>
+      <p class="panel-hint">为需要换色的变量选择共享色号；留空表示不配对，该变量仍解析为原色（引用链会按规则自动跟随或固定）。</p>
+      <div id="variable-list" class="variable-list"></div>
+    </section>
+
+    <section id="result-panel" class="panel result-panel hidden" aria-labelledby="result-title">
+      <div class="panel-head">
+        <h2 id="result-title">替换稿</h2>
+        <button id="copy-btn" type="button" class="btn btn-success">复制 CSS</button>
+      </div>
+      <pre id="draft-output" class="css-output" aria-label="生成的 CSS"></pre>
+      <h3 class="section-title">配对与采用色</h3>
+      <div id="pair-list" class="pair-list"></div>
+      <h3 class="section-title">改动清单</h3>
+      <div id="change-list" class="change-list"></div>
+      <p id="kept-note" class="panel-hint"></p>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <div class="container">
+      <span>换色交接入口 · 生成只使用服务端已采用的配色 · 不修改任何站点文件</span>
+    </div>
+  </footer>
+
+  <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+  <script src="/static/handoff.js" defer></script>
+</body>
+</html>

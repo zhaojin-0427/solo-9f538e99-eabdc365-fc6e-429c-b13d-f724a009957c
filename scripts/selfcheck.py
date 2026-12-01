@@ -27,6 +27,7 @@ sys.path.insert(0, REPO_ROOT)
 os.environ.setdefault("DATA_DIR", tempfile.mkdtemp(prefix="cm-selfcheck-"))
 
 from app.color import composite_channels_srgb, contrast_ratio  # noqa: E402
+from app.handoff import HandoffError, build_handoff, describe_palette, parse_palette  # noqa: E402
 from app.seed import seed_state  # noqa: E402
 from app.solver import solve_config  # noqa: E402
 from app import create_app  # noqa: E402
@@ -195,6 +196,122 @@ def _():
     pt = {"slots": st["slots"],
           "texts": st["texts"] + [dict(st["texts"][0], id=f"x{i}") for i in range(2)]}
     assert client.post("/api/solve", json=pt).status_code == 400
+
+
+# ---------------- 换色交接 ----------------
+
+HANDOFF_STATE = {
+    "version": 1,
+    "adopted_at": "2026-12-01 10:00:00 +0000",
+    "slots": [
+        {"id": "s1", "code": "标题墨蓝", "current": "#16233d"},
+        {"id": "s3", "code": "共用铜色", "current": "#6e4a1f"},
+    ],
+    "history": [],
+}
+
+
+def _resolve_all(css: str) -> dict[str, str | None]:
+    described = describe_palette(parse_palette(css))
+    return {v["name"]: v["resolved_color"] for v in described["variables"]}
+
+
+@check("换色交接：未采用时拒绝生成，并提示先采用")
+def _():
+    try:
+        build_handoff(":root{--a:#111;}", [], {"adopted_at": None, "slots": []})
+    except HandoffError as exc:
+        assert exc.status == 409 and exc.code == "not_adopted"
+        assert "采用" in str(exc)
+    else:  # pragma: no cover
+        raise AssertionError("未采用配色却生成了替换稿")
+
+
+@check("换色交接：配对变量固定为采用色，无关声明照留并列出改动")
+def _():
+    css = ":root{--ink:#20304f;--accent:#a07e52;--radius:14px;--shadow:0 2px 4px rgba(0,0,0,.1);}"
+    result = build_handoff(
+        css, [{"variable": "--ink", "slot_id": "s1"},
+              {"variable": "--accent", "slot_id": "s3"}], HANDOFF_STATE)
+    assert "--ink: #16233d;" in result["draft"]
+    assert "--accent: #6e4a1f;" in result["draft"]
+    assert "--radius:14px;" in result["draft"]
+    assert "--shadow:0 2px 4px rgba(0,0,0,.1);" in result["draft"]
+    assert [c["variable"] for c in result["changes"]] == ["--ink", "--accent"]
+    assert result["kept_count"] == 2
+
+
+@check("换色交接：未配对变量仍解析原色（跨配对中间变量时固定）")
+def _():
+    css = ":root{--accent:#a07e52;--accent-soft:var(--accent);--muted:#46506a;}"
+    result = build_handoff(css, [{"variable": "--accent", "slot_id": "s3"}], HANDOFF_STATE)
+    before = _resolve_all(css)
+    after = _resolve_all(result["draft"])
+    assert after["--accent"] == "#6e4a1f"
+    assert after["--accent-soft"] == before["--accent-soft"] == "#a07e52"
+    assert after["--muted"] == before["--muted"] == "#46506a"
+
+
+@check("换色交接：原引用链经过已配对变量，未配对变量改为继续跟随未配对变量")
+def _():
+    css = ":root{--q:#abcdef;--z:var(--q);--b:var(--z);}"
+    result = build_handoff(css, [{"variable": "--z", "slot_id": "s3"}], HANDOFF_STATE)
+    assert "--z: #6e4a1f;" in result["draft"]
+    assert "--b: var(--q);" in result["draft"]
+    # 复测联动：改 --q 后，替换稿里的 --b 仍跟着变
+    bumped = result["draft"].replace("--q:#abcdef", "--q:#001122")
+    assert _resolve_all(result["draft"])["--b"] == "#abcdef"
+    assert _resolve_all(bumped)["--b"] == "#001122"
+    # 对照：链上变量全配对时固定原色，不再跟随
+    all_paired = build_handoff(
+        css,
+        [{"variable": "--q", "slot_id": "s1"}, {"variable": "--z", "slot_id": "s3"}],
+        HANDOFF_STATE)
+    assert "--b: #abcdef;" in all_paired["draft"]
+
+
+@check("换色交接：重名 / 引用缺失 / 循环指出变量且不给替换稿")
+def _():
+    cases = {
+        ":root{--a:#111;--a:#222;}": ({"--a"}, "duplicate"),
+        ":root{--a:var(--nope);}": ({"--a", "--nope"}, "missing_reference"),
+        ":root{--a:var(--b);--b:var(--a);}": ({"--a", "--b"}, "cycle"),
+    }
+    for css, (variables, code) in cases.items():
+        try:
+            build_handoff(css, [], HANDOFF_STATE)
+        except HandoffError as exc:
+            matched = [i for i in exc.issues if i["code"] == code]
+            assert matched, exc.issues
+            assert variables <= set(matched[0]["variables"])
+            assert not hasattr(exc, "draft")
+        else:  # pragma: no cover
+            raise AssertionError(f"配色表问题 {code} 未拦截")
+
+
+@check("换色交接 HTTP：未采用 build=409，采用后解析/build 成功且 draft 使用采用色")
+def _():
+    client = fresh_client()
+    assert client.get("/handoff").status_code == 200
+    not_adopted = client.post("/api/handoff/build", json={"css": ":root{--a:#111;}", "pairs": []})
+    assert not_adopted.status_code == 409
+    assert not_adopted.get_json()["code"] == "not_adopted"
+
+    st = seed_state()
+    solved = client.post("/api/solve", json={"slots": st["slots"], "texts": st["texts"]}).get_json()
+    client.post("/api/adopt", json={"token": solved["token"]})
+
+    css = ":root{--accent:#a07e52;--accent-soft:var(--accent);--radius:14px;}"
+    parsed = client.post("/api/handoff/parse", json={"css": css}).get_json()
+    assert parsed["ok"] and parsed["variable_count"] == 3
+    built = client.post(
+        "/api/handoff/build",
+        json={"css": css, "pairs": [{"variable": "--accent", "slot_id": "s3"}]},
+    ).get_json()
+    assert built["ok"] and "--accent: #6e4a1f;" in built["draft"]
+    assert "--accent-soft: #a07e52;" in built["draft"]
+    broke = client.post("/api/handoff/build", json={"css": ":root{--a:var(--x);}", "pairs": []})
+    assert broke.status_code == 422 and broke.get_json()["issues"]
 
 
 def main() -> int:

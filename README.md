@@ -19,7 +19,8 @@
 | 改过须重新试配才能采用 | 前端任何编辑置脏、禁用采用按钮并显示“结果已过期”；服务端只签发与当次配置绑定的一次性 token，采用时弹出即失效 |
 | 无解提示并保留当前用色 | 无解返回 `feasible:false`、不签发 token；区分“某位置候选内物理不可达”与“共享色号耦合冲突”；不写状态，页面以当前用色预览 + 处理建议 |
 | Docker Compose 启动 | `Dockerfile`（python:3.12-slim + gunicorn）与 `docker-compose.yml`（端口 8000、命名卷持久化、健康检查） |
-| 自测联动与无解 | `tests/`（40 个 pytest 用例）、`scripts/selfcheck.py`（10 项端到端自检）、`scripts/dom_smoke.js`（jsdom 前端闭环 19 项） |
+| 换色交接入口 | `/handoff`：粘贴站点 `:root` 配色表 → 与**最近采用**的共享色号配对 → 生成可贴回站点的 CSS；未采用时提示先采用；重名/引用缺失/循环只报变量不给稿；无关声明照留并列出改动 |
+| 自测联动与无解 | `tests/`（81 个 pytest 用例）、`scripts/selfcheck.py`（16 项端到端自检）、`scripts/dom_smoke.js`（jsdom 前端闭环 19 项）、`scripts/handoff_smoke.js`（换色交接 DOM 闭环 17 项） |
 
 内置一个展馆示例（8 色号 / 12 处文字）：其中“共用铜色 `#a07e52`”同时用于提示卡标题（当前 3.30:1）与展签小标题（2.88:1），“次要文字灰 `#756e5f`”同时用于辅助说明（4.45:1，贴线不达标）与页脚（3.88:1）。试配给出的最少方案是**改 2 个色号**：共用铜色 → `#6e4a1f`（两处升到 6.94 / 6.06），次要文字灰 → `#575144`（两处升到 6.93 / 6.05），其余 8 处本就达标。
 
@@ -43,14 +44,17 @@
 │   ├── solver.py              # 索引化高速求解器（最少改动 + 诊断）
 │   ├── store.py               # state.json 原子持久化
 │   ├── trials.py              # 一次性试配 token 存储
+│   ├── handoff.py             # 换色交接：:root 解析 / 配对 / 引用链改写 / 诊断
 │   ├── seed.py                # 展馆示例配置
-│   ├── routes.py              # /、/api/state、/api/solve、/api/adopt、/api/reset、/api/health
+│   ├── routes.py              # /、/handoff、/api/state、/api/solve、/api/adopt、/api/reset、/api/health、/api/handoff/*
 │   ├── templates/index.html   # 单页试配台
-│   └── static/{app.js,styles.css,favicon.svg}
-├── tests/                     # test_color / test_solver / test_api（40 用例）
+│   ├── templates/handoff.html # 换色交接入口
+│   └── static/{app.js,handoff.js,styles.css,favicon.svg}
+├── tests/                     # test_color / test_solver / test_api / test_handoff（81 用例）
 └── scripts/
-    ├── selfcheck.py           # 无 pytest 依赖的 10 项自检
-    └── dom_smoke.js           # 可选 jsdom 前端闭环冒烟
+    ├── selfcheck.py           # 无 pytest 依赖的 16 项自检
+    ├── dom_smoke.js           # 可选 jsdom 前端闭环冒烟
+    └── handoff_smoke.js       # 可选 jsdom 换色交接闭环冒烟
 ```
 
 ## 快速开始
@@ -83,9 +87,10 @@ python run.py                 # 或：gunicorn --bind 0.0.0.0:8000 app.wsgi:app
 
 ```bash
 pip install -r requirements-dev.txt
-pytest -q                      # 40 passed
-python scripts/selfcheck.py    # 10/10 项通过（含 HTTP 全流程）
+pytest -q                      # 81 passed
+python scripts/selfcheck.py    # 16/16 项通过（含 HTTP 全流程与换色交接）
 node --check app/static/app.js # 前端语法检查
+node --check app/static/handoff.js
 ```
 
 可选的前端 DOM 冒烟（需另建目录安装 jsdom，避免污染仓库）：
@@ -93,7 +98,8 @@ node --check app/static/app.js # 前端语法检查
 ```bash
 mkdir -p /tmp/jsdom-pkg && cd /tmp/jsdom-pkg && npm init -y && npm install jsdom
 # 先启动服务（docker compose 或 python run.py），然后：
-NODE_PATH=/tmp/jsdom-pkg/node_modules node /workspace/scripts/dom_smoke.js
+NODE_PATH=/tmp/jsdom-pkg/node_modules node /workspace/scripts/dom_smoke.js      # 试配台闭环
+NODE_PATH=/tmp/jsdom-pkg/node_modules node /workspace/scripts/handoff_smoke.js  # 换色交接闭环
 ```
 
 ## 页面使用流程
@@ -105,6 +111,25 @@ NODE_PATH=/tmp/jsdom-pkg/node_modules node /workspace/scripts/dom_smoke.js
 5. 点「确认采用此配色」→ 按钮变为“再点一次确认采用”（5 秒内有效）→ 第二次点击后服务端落盘，表单“当前 sRGB”刷新为采用值，顶栏出现采用时间徽标。
 6. 任何输入改动都会使上次结果过期（黄色提示条 + 采用按钮禁用），重新试配后才能采用。
 7. 「恢复示例配置」会重置服务端状态并清空试配凭证，然后自动重新试配。
+
+### 换色交接入口（/handoff）
+
+试配台顶栏的「换色交接 →」进入 `/handoff`，用于把已采用的配色落实到站点 CSS：
+
+1. 页面读取服务端最近一次采用的共享色号；**尚未采用**时禁用生成并提示先回试配台采用。
+2. 粘贴站点的一段 `:root { … }` 配色表。颜色声明值只接受 `#RGB`、`#RRGGBB`、`var(--名称)`；圆角、阴影、字体等无关声明原样照留。
+3. 为要改的变量选择共享色号（也可不配对）。点「生成替换稿」得到可贴回的完整 `:root` 片段、配对清单与逐条改动。
+4. 规则细节：
+   - 配对变量固定为对应共享色号的**最近采用色**；
+   - 未配对变量仍解析为原色；若其原引用链上还有未配对变量，保留/改写为直接跟随该变量（可跨过已配对的中间变量）；若链上变量全被配对，则固定为原色字面值；
+   - 变量重名、`var()` 引用缺失、引用成环、复杂 `var()`、`rgb()/hsl()` 等不支持写法、嵌套在 `@media` 内的 `:root` 都会报出涉及的变量并且**不生成**替换稿；带 `!important` 的变量若恰好需要改写也会拒绝（不会静默丢优先级），无需改写时原样保留。
+
+```bash
+# 示例：采用种子方案后生成
+curl -s -X POST http://localhost:8000/api/handoff/build \
+  -H 'Content-Type: application/json' \
+  -d '{"css":":root{--accent:#a07e52;--accent-soft:var(--accent);}","pairs":[{"variable":"--accent","slot_id":"s3"}]}'
+```
 
 ## 计算与求解说明
 
@@ -124,19 +149,24 @@ NODE_PATH=/tmp/jsdom-pkg/node_modules node /workspace/scripts/dom_smoke.js
 | `POST /api/solve` | 入参 `{slots:[{id,code,current,alternatives[]}], texts:[{id,label,text_slot,bg_slot,overlay_slot,opacity,min_ratio}]}`；返回 `feasible`、`min_changes`、`changed[]`、`assignment`、`items[]`（含 `ratio` 原始浮点与 `ratio_display`）、`baseline_items[]`、`diagnostics`、`search`；可行时附带一次性 `token`。配置非法返回 400 与中文错误 |
 | `POST /api/adopt` | 入参 `{token}`；服务端弹出并销毁凭证、对绑定配置重算复核，通过后把每个色号 `current` 置为方案值并保存 `data/state.json`，返回新状态 |
 | `POST /api/reset` | 恢复内置示例、清空试配凭证 |
+| `GET /handoff` | 换色交接入口页面 |
+| `GET /api/handoff/state` | 返回 `{adopted, adopted_at, slots:[{id,code,current}]}`，供交接页读取最近采用色 |
+| `POST /api/handoff/parse` | 入参 `{css}`；返回变量清单（`kind` 为 color/alias/other、`target`、`resolved_color`）与 `issues`；存在问题时 422 逐项列出涉及的变量 |
+| `POST /api/handoff/build` | 入参 `{css, pairs:[{variable,slot_id}]}`；未采用返回 409 `code=not_adopted`；配色表问题/配对问题返回 422 与 `issues`；成功返回 `draft`（完整 `:root` 片段）、`pairs`、`changes`、`kept_count` |
 
 ## 实测结果（本环境执行记录）
 
-- `pytest -q`：**40 passed**（颜色向量/取整边界 9、求解器联动/最少改动/无解/耦合/蒙层/确定性/性能 8、API 全流程与校验 23），全套约 0.6 s。
-- `python scripts/selfcheck.py`：**10/10 通过**，覆盖黑/白 21.0、`#767676`≈4.54、sRGB 中点叠色、种子最少改 2 色且 s3/s7 联动、单共享号修复两处（改 1）、硬无解与耦合冲突、HTTP 试配→采用→再试配 0 改动、无解不落盘、限额 400。
-- 以 Dockerfile 同款 WSGI 入口与参数实启 gunicorn（`--workers 1 --threads 8 --bind 127.0.0.1:8000 app.wsgi:app`；最终 CMD 另显式加 `--worker-class gthread`，已单独验证 `Using worker: gthread` 正常启动）并跑真实 HTTP 冒烟 12 步：页面/JS/CSS/SVG 均 200；种子试配 `feasible=true, min_changes=2, checked=170, ~1ms`；采用 2 个色号后 `state.json` 当前色与方案一致；重复使用 token 返回 409；构造无解（首处阈值 20）返回 `feasible=false, token=null` 且采用时间戳不变；9 色号返回 400；reset 恢复种子。
-- `node scripts/dom_smoke.js`（jsdom 加载真实模板与 `app.js`、桥接真实 HTTP 服务）：仓库脚本 **19/19 通过**；开发期等价 harness 为 **23/23 通过**，验证了 8+12 卡渲染、t3 比值 6.94/基线 3.30、预览舞台内联配色 `rgb(246,240,226)/rgb(110,74,31)`、实时联动比值与服务端一致、编辑后过期条出现且采用禁用、重新试配后恢复、两步采用、表单刷新与服务端落盘。
-- `node --check app/static/app.js` 通过；`docker-compose.yml` 通过 YAML 解析校验；`python -m compileall` 通过。
+- `pytest -q`：**81 passed**（原 40 + 换色交接 41：解析 1、配对固定/未配对保色 3、跨中间变量与链上全配对固定 5、无关声明/多块/注释/嵌套 :root/!important 6、重名/缺失/循环等错误 7+、语义逐变量解析复测 4、限定 :root 选择器 1、交接 HTTP 全流程 13），全套约 0.75 s。
+- `python scripts/selfcheck.py`：**16/16 通过**，除原 10 项外新增换色交接 6 项：未采用拒绝生成、配对固定采用色且无关声明照留、未配对变量保持原色、跨已配对中间变量改写为 `var(--q)` 并复测改色后仍跟随、重名/缺失/循环逐变量报错、交接 HTTP 未采用 409→采用后 parse/build 成功。
+- 以 Dockerfile 同款 WSGI 入口与参数实启 gunicorn（`--worker-class gthread --workers 1 --threads 8 --bind 127.0.0.1:8011 app.wsgi:app`）并跑真实 HTTP：`/handoff`、`/static/handoff.js` 均 200；采用前 `POST /api/handoff/build` 返回 409 `not_adopted`；走真实 `/api/solve`→`/api/adopt` 采用种子方案（s3→`#6e4a1f`、s7→`#575144`）后，交接页读到 `adopted=true`；`--accent:#a07e52 → #6e4a1f`、`--accent-soft`（引用 `--accent`）固定原色 `#a07e52`、`--line` 继续跟随 `--accent-soft`、`--radius:14px` 原样保留；成环配色表返回 422 且 `issues` 列出 `--a、--b`。
+- `node scripts/dom_smoke.js`：**19/19 通过**（换色交接改版后回归）；`node scripts/handoff_smoke.js`（jsdom 加载真实 `handoff.html`+`handoff.js`、桥接真实 HTTP）：**17/17 通过**——未采用提示/禁用、采用后徽标与 8 色列表、解析 7 变量、配对生成、跨中间变量改写 `--b: var(--q)`、链上全配对固定原色、无关声明保留、改动清单 pair/pin/alias、重名/缺失/循环均隐藏替换稿并列出变量、页面无脚本错误。
+- `node --check`（`app.js`、`handoff.js`）通过；`docker-compose.yml` 通过 YAML 解析校验；`python -m compileall` 通过。
 
 ### 环境限制（未在本沙箱执行的部分）
 
-- 本工作沙箱是无特权容器（`CapEff=0`），**没有 docker / docker compose CLI，也没有 Docker 守护进程或 `/var/run/docker.sock`**，且无 sudo，因此未能在此实际执行 `docker compose up --build`。Compose/Dockerfile 按标准语法编写并通过 YAML 校验，应用已用容器内同款 WSGI 命令在本机 venv（Python 3.11 + Flask 3.1.3 + gunicorn 27.0.1，与 `requirements.txt` 固定版本一致）完成真实 HTTP 与 DOM 验证；在装有 Docker Engine 的环境中执行 `docker compose up --build` 即可启动（镜像基于 python:3.12-slim）。
+- 本工作沙箱是无特权容器（`CapEff=0`），**没有 docker / docker compose CLI，也没有 Docker 守护进程或 `/var/run/docker.sock`**，且无 sudo，因此未能在此实际执行 `docker compose up --build`。Compose/Dockerfile 未改动的部分按标准语法编写并通过 YAML 校验；应用已用容器内同款 WSGI 命令在本机（Python 3.11 + Flask 3.1.3 + gunicorn 27.0.1，与 `requirements.txt` 固定版本一致）完成真实 HTTP 与 DOM 验证；在装有 Docker Engine 的环境中执行 `docker compose up --build` 即可启动（镜像基于 python:3.12-slim）。
 - 未做真实浏览器（Chrome/Firefox）像素级截图核对；前端逻辑由 jsdom 闭环与语法检查覆盖，CSS 视觉效果建议在浏览器中最终确认。
+- 换色交接只做**文本级** `:root` 解析与改写，不解析整份样式表、不执行浏览器层叠/优先级计算；`@media` 内的 `:root`、`#RGB`/`#RRGGBB`/`var()` 之外的写法都会显式拒绝而不是猜测；`var()` 仅支持无 fallback 的单变量引用。带 `!important` 的变量只有在**需要改写**时才拒绝（其余原样保留），避免静默改变优先级。交接页不写回任何站点文件，只提供可复制片段。
 
 ## 已知边界 / 未完成项
 
@@ -144,3 +174,5 @@ NODE_PATH=/tmp/jsdom-pkg/node_modules node /workspace/scripts/dom_smoke.js
 - 配置草稿只保存在浏览器中；服务端只持久化“已采用”的状态与历史（最近 50 条），不提供多用户/权限与多人协作。
 - 颜色输入仅支持 sRGB hex（`#RGB`/`#RRGGBB`）；不支持 HSL/具名色或带 alpha 的色号（蒙层不透明度单独填写）。
 - 未集成 WCAG 非文字对比度（1.4.11）等其他准则；本工具聚焦文字对比度（1.4.3/1.4.6 所用比值）。
+- 换色交接页的变量选择、配对只存在于当前页面会话，刷新后需重新解析与配对；不记录交接历史。
+- 交接生成的片段假定变量仍声明在同一顶层 `:root` 作用域；若站点用 Shadow DOM、`@layer` 或 `@media` 内的 `:root` 覆盖，需要人工把片段合并到对应作用域。

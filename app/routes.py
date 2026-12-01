@@ -9,10 +9,21 @@ from flask import Blueprint, jsonify, render_template, request
 
 from . import store
 from .config import ConfigError, config_fingerprint, parse_config
+from .handoff import HandoffError, build_handoff, describe_palette, parse_palette
 from .solver import solve_config
 from .trials import trials
 
 bp = Blueprint("main", __name__)
+
+
+def _handoff_error_response(exc: HandoffError):
+    body: dict[str, Any] = {
+        "ok": False,
+        "error": str(exc),
+        "code": exc.code,
+        "issues": exc.issues,
+    }
+    return jsonify(body), exc.status
 
 
 def _now_iso() -> str:
@@ -130,6 +141,79 @@ def post_adopt():
                 "adopted_at": state["adopted_at"],
                 "history": state["history"][-10:],
             },
+        }
+    )
+
+
+@bp.get("/handoff")
+def handoff_page():
+    return render_template("handoff.html")
+
+
+@bp.get("/api/handoff/state")
+def handoff_state():
+    state = store.load_state()
+    return jsonify(
+        {
+            "ok": True,
+            "adopted": bool(state.get("adopted_at")),
+            "adopted_at": state.get("adopted_at"),
+            "slots": [
+                {"id": s.get("id"), "code": s.get("code"), "current": s.get("current")}
+                for s in state.get("slots", [])
+                if isinstance(s, dict)
+            ],
+        }
+    )
+
+
+@bp.post("/api/handoff/parse")
+def handoff_parse():
+    raw = request.get_json(silent=True)
+    if not isinstance(raw, dict):
+        return (
+            jsonify(
+                {
+                    "ok": False,
+                    "error": "请求体必须是 JSON 对象，包含 css。",
+                    "code": "invalid",
+                    "issues": [],
+                }
+            ),
+            400,
+        )
+    try:
+        palette = parse_palette(raw.get("css"))
+    except HandoffError as exc:
+        return _handoff_error_response(exc)
+    return jsonify({"ok": True, **describe_palette(palette)})
+
+
+@bp.post("/api/handoff/build")
+def handoff_build():
+    raw = request.get_json(silent=True)
+    if not isinstance(raw, dict):
+        return (
+            jsonify(
+                {
+                    "ok": False,
+                    "error": "请求体必须是 JSON 对象，包含 css 与 pairs。",
+                    "code": "invalid",
+                    "issues": [],
+                }
+            ),
+            400,
+        )
+    state = store.load_state()
+    try:
+        result = build_handoff(raw.get("css"), raw.get("pairs"), state)
+    except HandoffError as exc:
+        return _handoff_error_response(exc)
+    return jsonify(
+        {
+            "ok": True,
+            "adopted_at": state.get("adopted_at"),
+            **result,
         }
     )
 

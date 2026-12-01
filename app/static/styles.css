@@ -295,6 +295,78 @@ input[type="color"].color-picker::-moz-color-swatch { border: none; border-radiu
 .diag-box ul { margin: 6px 0 0; padding-left: 20px; }
 .diag-box code { font-family: var(--font-mono); background: rgba(0,0,0,.06); padding: 1px 5px; border-radius: 5px; }
 
+/* ---------- 换色交接入口 ---------- */
+.css-input {
+  width: 100%; resize: vertical; min-height: 220px;
+  font-family: var(--font-mono); font-size: 13px; line-height: 1.6;
+  color: var(--ink); background: #fffdf8; border: 1px solid var(--line-strong);
+  border-radius: 10px; padding: 12px 14px; tab-size: 2;
+}
+.css-input:focus { outline: 2px solid var(--bronze); outline-offset: 1px; }
+.handoff-actions { margin-top: 14px; }
+.adopted-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 10px; }
+.adopted-item {
+  display: flex; align-items: center; gap: 9px; padding: 9px 12px;
+  border: 1px solid var(--line); border-radius: 10px; background: #fff;
+}
+.adopted-code { font-weight: 700; color: var(--navy); font-size: 14px; }
+.adopted-item code { font-family: var(--font-mono); font-size: 12.5px; color: var(--bronze-dark); }
+.adopted-id { margin-left: auto; font-family: var(--font-mono); font-size: 11px; color: var(--muted); }
+
+.variable-list { display: flex; flex-direction: column; gap: 8px; }
+.variable-row {
+  display: grid; grid-template-columns: minmax(140px, 1fr) minmax(200px, 2fr) minmax(190px, 1fr);
+  gap: 12px; align-items: center; padding: 10px 12px;
+  border: 1px solid var(--line); border-radius: 10px; background: #fffefa;
+}
+.variable-row.is-other { opacity: .72; }
+.var-name code { font-family: var(--font-mono); font-size: 13px; color: var(--navy); font-weight: 700; }
+.var-warn {
+  display: inline-block; margin-left: 8px; font-size: 11px; color: var(--bad);
+  background: var(--bad-bg); border: 1px solid var(--bad-line); border-radius: 999px; padding: 1px 7px;
+}
+.var-value { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.var-kind { font-size: 11px; color: var(--muted); font-weight: 700; }
+.var-raw { font-family: var(--font-mono); font-size: 12.5px; word-break: break-all; }
+.var-chain { font-size: 11px; color: var(--muted); font-family: var(--font-mono); word-break: break-all; }
+.var-pair { display: flex; flex-direction: column; gap: 4px; }
+.var-pair select { width: 100%; height: 34px; font-size: 13px; }
+.var-pair select:disabled { opacity: .5; cursor: not-allowed; }
+@media (max-width: 760px) {
+  .variable-row { grid-template-columns: 1fr; gap: 6px; }
+}
+
+.css-output {
+  margin: 0; padding: 14px 16px; border-radius: 10px; background: #1e2433; color: #f2eee1;
+  font-family: var(--font-mono); font-size: 13px; line-height: 1.65;
+  overflow-x: auto; white-space: pre; border: 1px solid #2c3f63;
+}
+.change-list { display: flex; flex-direction: column; gap: 8px; }
+.pair-list { display: flex; flex-direction: column; gap: 6px; }
+.pair-item {
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 8px 12px;
+  border: 1px solid var(--line); border-radius: 10px; background: #fffefa;
+}
+.pair-item code { font-family: var(--font-mono); font-size: 12.5px; color: var(--navy); }
+.pair-link { color: var(--bronze); font-weight: 800; }
+.pair-slot { font-size: 13px; font-weight: 700; color: var(--ink); }
+.pair-from { margin-left: auto; font-size: 12px; color: var(--muted); }
+.change-item {
+  display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 9px 12px;
+  border: 1px solid var(--line); border-radius: 10px; background: #fff;
+}
+.change-var code { font-family: var(--font-mono); font-size: 13px; font-weight: 700; color: var(--navy); }
+.change-badge {
+  font-size: 11px; font-weight: 700; border-radius: 999px; padding: 2px 9px;
+  background: var(--bronze-soft); color: var(--bronze-dark); border: 1px solid var(--line-strong);
+}
+.change-item[data-action="pin"] .change-badge { background: var(--warn-bg); color: var(--warn); border-color: var(--warn-line); }
+.change-item[data-action="alias"] .change-badge { background: var(--ok-bg); color: var(--ok); border-color: var(--ok-line); }
+.change-from code { color: var(--muted); text-decoration: line-through; font-family: var(--font-mono); font-size: 12.5px; }
+.change-arrow { color: var(--bronze); font-weight: 800; }
+.change-to code { color: var(--bronze-dark); font-weight: 700; font-family: var(--font-mono); font-size: 12.5px; }
+.change-reason { margin-left: auto; font-size: 12px; color: var(--muted); }
+
 /* ---------- 页脚 / toast ---------- */
 .footer { border-top: 1px solid var(--line); padding: 18px 0 30px; margin-top: 10px; color: var(--muted); font-size: 12.5px; text-align: center; }
 .toast {

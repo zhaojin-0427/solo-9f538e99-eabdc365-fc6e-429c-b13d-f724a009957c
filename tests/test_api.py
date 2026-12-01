@@ -163,3 +163,155 @@ def test_reset_restores_seed_and_clears_trials(client):
     assert client.post("/api/adopt", json={"token": token}).status_code == 409
     state = client.get("/api/state").get_json()
     assert state["adopted_at"] is None
+
+
+# ---------------- 换色交接入口 ----------------
+
+
+HANDOFF_CSS = """
+:root {
+  --ink: #20304f;
+  --ink-soft: #46506a;
+  --muted: var(--ink-soft);
+  --accent: #a07e52;
+  --accent-soft: var(--accent);
+  --line: var(--accent-soft);
+  --radius: 14px;
+  --shadow: 0 10px 30px rgba(34, 48, 74, 0.08);
+}
+"""
+
+
+def adopt_seed(client):
+    """走真实试配→采用，让服务端拥有 adopted_at。"""
+    solved = client.post("/api/solve", json=seed_payload()).get_json()
+    adopted = client.post("/api/adopt", json={"token": solved["token"]}).get_json()
+    assert adopted["ok"] is True
+    return adopted
+
+
+def test_handoff_page_renders(client):
+    resp = client.get("/handoff")
+    assert resp.status_code == 200
+    body = resp.get_data(as_text=True)
+    assert "换色交接入口" in body
+    assert "/static/handoff.js" in body
+
+
+def test_handoff_state_not_adopted_then_adopted(client):
+    initial = client.get("/api/handoff/state").get_json()
+    assert initial["ok"] is True
+    assert initial["adopted"] is False
+    assert initial["adopted_at"] is None
+    assert len(initial["slots"]) == 8
+
+    # 未采用时 build 必须拒绝，且指出先采用
+    resp = client.post("/api/handoff/build", json={"css": HANDOFF_CSS, "pairs": []})
+    assert resp.status_code == 409
+    data = resp.get_json()
+    assert data["ok"] is False
+    assert data["code"] == "not_adopted"
+    assert "采用" in data["error"]
+    assert "draft" not in data
+
+    adopted = adopt_seed(client)
+    after = client.get("/api/handoff/state").get_json()
+    assert after["adopted"] is True
+    assert after["adopted_at"] == adopted["adopted_at"]
+    s3 = next(s for s in after["slots"] if s["id"] == "s3")
+    assert s3["current"] == "#6e4a1f"  # 采用后的共用铜色
+
+
+def test_handoff_parse_returns_variables_and_chain(client):
+    resp = client.post("/api/handoff/parse", json={"css": HANDOFF_CSS})
+    assert resp.status_code == 200
+    data = resp.get_json()
+    assert data["ok"] is True
+    assert data["issues"] == []
+    assert data["variable_count"] == 8
+    by_name = {v["name"]: v for v in data["variables"]}
+    assert by_name["--accent"]["kind"] == "color"
+    assert by_name["--accent-soft"]["kind"] == "alias"
+    assert by_name["--accent-soft"]["target"] == "--accent"
+    assert by_name["--accent-soft"]["resolved_color"] == "#a07e52"
+    assert by_name["--radius"]["kind"] == "other"
+
+
+def test_handoff_build_uses_adopted_colors_and_keeps_unpaired_variables(client):
+    adopt_seed(client)
+    pairs = [{"variable": "--accent", "slot_id": "s3"}]
+    resp = client.post("/api/handoff/build", json={"css": HANDOFF_CSS, "pairs": pairs})
+    assert resp.status_code == 200
+    data = resp.get_json()
+    assert data["ok"] is True
+    draft = data["draft"]
+    assert "--accent: #6e4a1f;" in draft          # 来自服务端最近采用色
+    assert "--ink: #20304f;" in draft             # 未配对（写法保留）
+    assert "--accent-soft: #a07e52;" in draft     # 链上其余都配对 → 固定原色
+    assert "--line: var(--accent-soft);" in draft  # 继续跟随未配对变量
+    assert "--radius: 14px;" in draft
+    assert "--shadow: 0 10px 30px rgba(34, 48, 74, 0.08);" in draft
+    actions = {c["variable"]: c["action"] for c in data["changes"]}
+    assert actions == {"--accent": "pair", "--accent-soft": "pin"}
+
+
+def test_handoff_build_rewrites_reference_across_paired_intermediate(client):
+    adopt_seed(client)
+    css = ":root{--q:#abcdef;--z:var(--q);--b:var(--z);}"
+    resp = client.post(
+        "/api/handoff/build",
+        json={"css": css, "pairs": [{"variable": "--z", "slot_id": "s3"}]},
+    )
+    assert resp.status_code == 200
+    data = resp.get_json()
+    assert "--z: #6e4a1f;" in data["draft"]
+    assert "--b: var(--q);" in data["draft"]
+    by_var = {c["variable"]: c for c in data["changes"]}
+    assert by_var["--b"]["action"] == "alias"
+
+
+def test_handoff_build_pins_original_when_all_upstream_paired(client):
+    adopt_seed(client)
+    css = ":root{--q:#abcdef;--z:var(--q);--b:var(--z);}"
+    resp = client.post(
+        "/api/handoff/build",
+        json={
+            "css": css,
+            "pairs": [
+                {"variable": "--q", "slot_id": "s1"},
+                {"variable": "--z", "slot_id": "s3"},
+            ],
+        },
+    )
+    data = resp.get_json()
+    assert "--b: #abcdef;" in data["draft"]
+    by_var = {c["variable"]: c for c in data["changes"]}
+    assert by_var["--b"]["action"] == "pin"
+    assert by_var["--b"]["to"] == "#abcdef"
+
+
+@pytest.mark.parametrize(
+    "css, bad_variables",
+    [
+        (":root{--a:#111;--a:#222;}", ["--a"]),
+        (":root{--a:var(--nope);}", ["--a", "--nope"]),
+        (":root{--a:var(--b);--b:var(--a);}", ["--a", "--b"]),
+    ],
+)
+def test_handoff_build_reports_problems_without_draft(client, css, bad_variables):
+    adopt_seed(client)
+    resp = client.post("/api/handoff/build", json={"css": css, "pairs": []})
+    assert resp.status_code == 422
+    data = resp.get_json()
+    assert data["ok"] is False
+    assert "draft" not in data
+    assert any(
+        set(bad_variables) <= set(item["variables"]) for item in data["issues"]
+    )
+
+
+def test_handoff_endpoints_reject_non_json(client):
+    for url in ("/api/handoff/parse", "/api/handoff/build"):
+        resp = client.post(url, data="nope", content_type="text/plain")
+        assert resp.status_code == 400
+        assert resp.get_json()["ok"] is False
