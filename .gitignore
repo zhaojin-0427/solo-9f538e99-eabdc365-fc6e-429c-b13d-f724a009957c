@@ -1,0 +1,16 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.venv/
+venv/
+
+# 运行期数据（保留目录与 .gitkeep）
+data/state.json
+data/state.json.tmp
+
+# 编辑器/系统
+.vscode/
+.idea/
+.DS_Store

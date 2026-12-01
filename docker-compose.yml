@@ -1,0 +1,22 @@
+services:
+  museum-colormatch:
+    build: .
+    image: museum-colormatch:latest
+    container_name: museum-colormatch
+    ports:
+      - "8000:8000"
+    environment:
+      DATA_DIR: /app/data
+    volumes:
+      # 持久化“已采用”的当前用色与配置
+      - colormatch-data:/app/data
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=3).status==200 else 1)"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 5s
+
+volumes:
+  colormatch-data:

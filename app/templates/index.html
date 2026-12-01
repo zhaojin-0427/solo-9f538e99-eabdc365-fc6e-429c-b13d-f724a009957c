@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>展馆配色试配台 · WCAG 2.2</title>
+  <link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
+  <link rel="stylesheet" href="/static/styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <img src="/static/favicon.svg" alt="" class="brand-mark" width="44" height="44">
+      <div class="brand-text">
+        <h1>展馆配色试配台</h1>
+        <p>共享色号联动更换 · sRGB 叠实际底色 · WCAG 2.2 对比度 · 最少改动求解</p>
+      </div>
+    </div>
+    <div class="top-actions">
+      <span id="adopted-badge" class="adopted-badge hidden"></span>
+      <button id="reset-btn" type="button" class="btn btn-ghost">恢复示例配置</button>
+    </div>
+  </header>
+
+  <main class="container">
+    <details class="rule-card" open>
+      <summary>工作方式与判定规则</summary>
+      <div class="rule-body">
+        <ol>
+          <li>录入至多 <strong>8 个共享色号</strong>，每号填写当前 sRGB 色与至多 <strong>3 个备选</strong>。</li>
+          <li>为至多 <strong>12 处文字</strong>指定文字色号、底色号、可选的一层蒙层色号与不透明度，以及最低对比度。</li>
+          <li>计算时先在 <strong>sRGB 编码通道</strong>把蒙层叠到底色上得到实际底色，再按 WCAG 2.2 相对亮度公式计算对比度；是否达标一律按<strong>未取整比值</strong>判定。</li>
+          <li>求解器枚举每个色号的“当前色＋备选”，同一色号在所有引用处取同一颜色，找出<strong>全部达标且改动色号数最少</strong>的方案。</li>
+          <li>试配结果可预览各处比值并列出拟改色号；点击「确认采用」才会更新当前用色。<strong>备选或检查条件一旦修改，上次试配立即过期，必须重新试配才能采用。</strong></li>
+          <li>若不存在可行配色，页面提示原因并<strong>保留当前用色</strong>，不会写入任何改动。</li>
+        </ol>
+      </div>
+    </details>
+
+    <section class="panel" aria-labelledby="slots-title">
+      <div class="panel-head">
+        <h2 id="slots-title"><span class="step-no">1</span>共享色号 <span class="count" id="slot-count"></span></h2>
+        <button id="add-slot-btn" type="button" class="btn btn-outline">＋ 添加色号</button>
+      </div>
+      <p class="panel-hint">色号是被标题、提示卡等多处共用的颜色令牌；修改任一色号的当前色或备选后，所有引用处会联动。</p>
+      <div id="slot-list" class="slot-grid"></div>
+    </section>
+
+    <section class="panel" aria-labelledby="texts-title">
+      <div class="panel-head">
+        <h2 id="texts-title"><span class="step-no">2</span>文字位置与最低对比度 <span class="count" id="text-count"></span></h2>
+        <button id="add-text-btn" type="button" class="btn btn-outline">＋ 添加文字位置</button>
+      </div>
+      <p class="panel-hint">每处选择文字色号与底色号；蒙层为可选的一层半透明色。快捷阈值：3.0 大号字 AA、4.5 正文 AA、7.0 AAA。</p>
+      <div id="text-list" class="text-list"></div>
+    </section>
+
+    <section class="panel run-panel">
+      <div class="run-row">
+        <button id="solve-btn" type="button" class="btn btn-primary btn-lg">开始试配</button>
+        <div id="trial-status" class="trial-status" role="status" aria-live="polite">正在加载示例配置…</div>
+      </div>
+      <div id="form-error" class="form-error hidden" role="alert"></div>
+    </section>
+
+    <section id="result-section" class="panel result-panel hidden" aria-labelledby="result-title">
+      <h2 id="result-title" class="sr-only">试配结果</h2>
+      <div id="result-banner"></div>
+
+      <div id="stale-note" class="stale-note hidden">
+        配置在上次试配后被修改，以下结果已过期；请重新点击「开始试配」后再采用。
+      </div>
+
+      <div id="changed-wrap" class="changed-wrap hidden">
+        <h3 class="section-title">拟改色号（改动数最少）</h3>
+        <div id="changed-list" class="changed-list"></div>
+        <div class="adopt-row">
+          <button id="adopt-btn" type="button" class="btn btn-success btn-lg" disabled>确认采用此配色</button>
+          <span id="adopt-hint" class="adopt-hint"></span>
+        </div>
+      </div>
+
+      <div class="preview-head">
+        <h3 class="section-title">各处网页预览与对比度</h3>
+        <span class="preview-legend">卡片比值为未取整结果的两位小数展示；判定使用原始浮点比值</span>
+      </div>
+      <div id="preview-grid" class="preview-grid"></div>
+
+      <div id="diag-box" class="diag-box hidden"></div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <div class="container">
+      <span>展馆配色试配台 · Flask + WCAG 2.2 对比度公式 · 配色与采用记录保存在服务端 data/state.json</span>
+    </div>
+  </footer>
+
+  <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+  <script src="/static/app.js" defer></script>
+</body>
+</html>
